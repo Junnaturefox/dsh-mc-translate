@@ -53,6 +53,8 @@ Run-Py "<Base directory>\scripts\mct.py" @('--glossary-home','<Base directory>\g
 0. **probe** 读模组身份：`id`、`loader`、`mc` 版本、语言文件数量与 locale。
    若没有 `en_us` 只有别的语言，用 `--locale <xx_yy>` 指定源语言。
    **联动模组先要本体**：如果这个模组是另一个模组（或系列主模组）的附属，**先向用户要一份被联动模组/主模组的 jar**，用它的 `assets/<ns>/lang/zh_cn.json` 当术语基准。附属模组里的联动条目（方块、材料、机制名）必须和本体官方译名对齐——凭字面翻出来的「马鲁姆/契约/釉面陶瓦」和本体里的「灵灾/条约/漆魂陶瓦」差得很远。
+   **但这个 jar 如果已经在本地，就别问、别凭记忆，直接打开读**。`mods/` 与整合包的 `mods/` 里常见的前置（`create`、`sable`、`farmersdelight`、`athena`…）经常就在手边——先 `Get-ChildItem <mods目录> -Filter '<前置id>-*'` 找一下，找到就解出它的 `zh_cn`，按英文原词 grep 实际译文，再动笔。
+   > 反例：翻 Loconautics 时 `probe` 已点名前置 `create`，Create 的 jar 就在同一个 `mods/` 目录里，我却凭印象把 `Shaft` 写成「传动轴」，还据此驳回了社区 PR 的「传动杆」。打开本体一查——`block.create.shaft` = **传动杆**。这一错波及 7 个 Create 生态模组共 34 处，全部返工。
    **三个信号说明「有前置」，出现任意一个就先问用户要本体 jar，不要直接开翻**：
    - `probe` 打出**前置依赖（必需）**清单 —— 这是最硬的证据，jar 的 mods.toml / fabric.mod.json 里白纸黑字写着。`create`、`sable` 这类是常见前置，`bits_n_bobs` 这种就必须去要本体。
    - `probe` 打出 **⚠ 语言文件里出现了其他模组的命名空间** —— 例如 `bits_n_tracks` 的语言文件里混着 `message.bits_n_bobs.*`。这些键描述的是前置模组的内容，措辞必须跟前置一致。
@@ -98,7 +100,15 @@ Run-Py "<Base directory>\scripts\mct.py" @('--glossary-home','<Base directory>\g
 7. **不额外拷贝产物**：资源包只留在工作目录 `out/` 下，不要同步到桌面、`mods/`、`resourcepacks/` 或其他位置。
 8. 拿不准的术语先查证，再落笔；查不到就在汇报里列为"待确认"，不要臆造。
 9. **不擅自改术语表和词典**：任何增、删、改都要先给变更清单、经用户确认后才落盘。
-10. **有前置就先要本体**：`probe` 打出「前置依赖（必需）」或「语言文件里出现其他模组命名空间」时，先向用户索取本体 jar，用其自带 `zh_cn` 对齐术语，**再动笔**。附属模组的核心术语必须跟着本体走，不能自创。
+10. **有前置就先要本体，而且要真的打开它**：`probe` 打出「前置依赖（必需）」或「语言文件里出现其他模组命名空间」时，先向用户索取本体 jar，用其自带 `zh_cn` 对齐术语，**再动笔**。附属模组的核心术语必须跟着本体走，不能自创。
+
+    **本体 jar 若已在本地（`mods/`、整合包 `mods/`），不要问、不要凭记忆，直接查**。查法：读出本体 `assets/<ns>/lang/zh_cn.json`，按英文原词 grep 出实际译文再落笔。
+
+    > 反例：翻 Loconautics 时 `probe` 已提示前置是 Create，Create 的 jar 就在本地，我却凭印象把 `Shaft` 写成「传动轴」，还据此驳回了社区 PR 的「传动杆」。后来打开本体一看——`block.create.shaft` = **传动杆**。术语库（`glossary lookup`）对这类本体术语未必覆盖，本体 jar 里却一定有，**以 jar 为准**。
+    >
+    > 同一错误波及 7 个 Create 生态模组共 34 处，事后整批返工。
+
+    **核对顺序**：本体 jar 的 `zh_cn` → 社区汉化包（`resourcepacks/`）→ 术语库 → 自造。
 11. **自造名词前先查证**：`probe` 列出的**可选联动**也会定义核心术语。自造任何概念名之前，先确认相关模组有没有现成中文——包括 `resourcepacks/` 下的社区汉化包——查不到才自造，并把理由记进项目 `glossary.json` 的 `notes`。但**只对齐指向同一对象的译名**：同名词不同物时各按本模组语境处理，不因别处译过就跟着译。
 
 ## 通顺度校对
@@ -217,10 +227,11 @@ C. 译法 —— ……
 ## 术语来源（按优先级）
 
 1. 本模组 jar 内已有的 `zh_cn.json`（extract 已自动沿用）。
-2. 项目 `glossary.json` 里已定下的译法。
-3. 内置术语库（`glossary` 命令）：CFPA 原版术语表、原版语言记忆库（8560 条 en→zh 对照）、模组翻译指南、i18n-Dict 词典（约 40 万条）。上游地址与更新流程见 `references/glossary-sources.md`。
-4. 官方中文 Wiki、MC 百科、模组作者仓库里的 zh_cn。
-5. 网络检索确认后写入 `glossary.json`，后续条目复用。
+2. **前置 / 联动模组 jar 里的 `zh_cn.json`**（见铁律 #10）。附属模组的概念名几乎都来自本体，本体 jar 是最终事实来源，优先级**高于**内置术语库。`probe` 报出的依赖模组若在本地 `mods/` 或整合包 `mods/` 里，直接打开读，不要问也不要凭记忆。
+3. 项目 `glossary.json` 里已定下的译法。
+4. 内置术语库（`glossary` 命令）：CFPA 原版术语表、原版语言记忆库（8560 条 en→zh 对照）、模组翻译指南、i18n-Dict 词典（约 40 万条）。上游地址与更新流程见 `references/glossary-sources.md`。**术语库对本体术语未必覆盖**（例：`Shaft` 的 CFPA 术语是「传动杆」，但我在做 Create 附属模组时没有查它，凭印象写成「传动轴」，返工 34 处）。
+5. 官方中文 Wiki、MC 百科、模组作者仓库里的 zh_cn。
+6. 网络检索确认后写入 `glossary.json`，后续条目复用。
 
 术语库**不自动更新**：只有用户明确说「更新术语库」时才走 `references/glossary-sources.md` 的流程，并且先给变更清单。
 
@@ -231,6 +242,7 @@ C. 译法 —— ……
 - [ ] `check` 退出码 0，且没有 `untranslated` / `format` / `key_order` / `missing_key` / `extra_key`
 - [ ] `identical` 警告全部在 `do_not_translate` 白名单内
 - [ ] `term` / `term_inconsistent` 警告已逐条确认
+- [ ] **附属模组：核心术语已逐个对照过本体 jar 的 `zh_cn`**（不是凭记忆、不是只查术语库），尤其是 `Shaft`、`Cogwheel`、`Casing`、`Contraption` 这类本体高频词
 - [ ] `fmt` 跑过，`report.json` 无键序告警
 - [ ] 长句已做通顺度校对，读起来不拗口、不像是外语句式硬搬
 - [ ] `pack` 只产出资源包（没有生成 jar）
