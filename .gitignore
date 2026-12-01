@@ -17,3 +17,6 @@ desktop.ini
 *.swp
 .vscode/
 .idea/
+
+__pycache__/
+*.pyc
