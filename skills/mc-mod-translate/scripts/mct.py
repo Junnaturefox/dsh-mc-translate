@@ -183,8 +183,30 @@ RE_ESCAPE = re.compile(r"\\[nrt\"'\\]")
 # 专有名词候选：大写开头的英文词
 CAP_TOKEN_RE = re.compile(r"[A-Z][A-Za-z0-9'\-]*")
 CJK_CHAR = "[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"
-# 只查「字母↔汉字」相邻：数字与量词连写（9 个 / 5 个）属正常中文，不该报
-CJK_LATIN_HIT = re.compile(f"({CJK_CHAR}[A-Za-z])|([A-Za-z]{CJK_CHAR})")
+CJK_RANGE = ((0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF))
+# 新版体例（CFPA STYLE.md 2026-11-30）：中文与英文/数字之间默认不加空格，
+# 只在这些情形保留：分隔符两侧、占位符之后、单位串。见 cjk_space_hits()。
+SEPARATOR_NEARBY_RE = re.compile(r"[+/\-—•×]")
+PLACEHOLDER_TAIL_RE = re.compile(r"%[0-9$]*[sd]$")
+SPACE_KEEP_UNITS = ("fps", "tps", "mB", "FE", "SU", "RPM", "km", "ms", "kg", "pN", "°C")
+
+
+def is_cjk(ch: str) -> bool:
+    if not ch:
+        return False
+    cp = ord(ch)
+    return any(lo <= cp <= hi for lo, hi in CJK_RANGE)
+
+
+def is_latin(ch: str) -> bool:
+    # 「%」也算英文侧：中文与占位符之间同样不加空格（%1$s被%2$s射杀）
+    return bool(ch) and ch.isascii() and (ch.isalnum() or ch == "%")
+
+
+# 署名串例外：`%1$s 著`、`%s 译` 这类占位符后接单个汉字作署名
+CREDIT_TAIL_RE = re.compile(r"[\u4e00-\u9fff][。，、！？…]*$")
+
+
 # 宽度受限的 GUI 文本
 TIGHT_KEY_RE = re.compile(r"(?:^|\.)(gui|button|buttons|menu|screen|label)(?:\.|$)")
 # 判断"简单名词"：无标点、词数少
@@ -226,13 +248,74 @@ def looks_simple(text, max_words: int = 6) -> bool:
 
 
 def cjk_space_hits(text) -> list[str]:
-    """中文与拉丁字母/数字直接相邻的地方（按规范应加空格）。"""
+    """中文与英文/数字之间多打了空格。
+
+    体例依据（CFPA STYLE.md，2026-11-30 版）：中文与英文词、数字、占位符及标点之间
+    **默认不加空格**。只有下列情形保留半角空格，故不计为问题：
+      - 组合键 `+`、斜杠进度 `/`，以及原文自带的分隔符 `-` `—` `•` `×` 两侧
+      - 占位符与中文之间（`%1$s 著`）
+      - 数字后的单位串（`%s fps`、`48 ms`）
+    """
     if not isinstance(text, str):
         return []
-    cleaned = text
-    for pattern in SPACE_STRIP_PATTERNS:
-        cleaned = pattern.sub(" ", cleaned)
-    return [m.group(0) for m in CJK_LATIN_HIT.finditer(cleaned)]
+    out: list[str] = []
+    for m in re.finditer(r" +", text):
+        s, e = m.span()
+        left = text[s - 1] if s > 0 else ""
+        right = text[e] if e < len(text) else ""
+        cjk_left, lat_left = is_cjk(left), is_latin(left)
+        cjk_right, lat_right = is_cjk(right), is_latin(right)
+        if not ((cjk_left and lat_right) or (lat_left and cjk_right)):
+            continue
+        window = text[max(0, s - 2):e + 2]
+        if SEPARATOR_NEARBY_RE.search(window):
+            continue
+
+        latin_side = right if lat_right else left
+        if any(latin_side.startswith(u) for u in SPACE_KEEP_UNITS):
+            continue
+        if lat_left and PLACEHOLDER_TAIL_RE.search(text[max(0, s - 8):s]) and CREDIT_TAIL_RE.match(text[e:]):
+            continue
+        out.append(window.strip())
+    return out
+
+
+def tighten(text) -> str:
+    """按新体例去掉中文与英文/数字之间多余的空格（保留上面列出的豁免情形）。"""
+    if not isinstance(text, str):
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch != " ":
+            out.append(ch)
+            i += 1
+            continue
+        j = i
+        while j < n and text[j] == " ":
+            j += 1
+        s, e = i, j
+        left = text[s - 1] if s > 0 else ""
+        right = text[e] if e < n else ""
+        cjk_left, lat_left = is_cjk(left), is_latin(left)
+        cjk_right, lat_right = is_cjk(right), is_latin(right)
+        drop = False
+        if (cjk_left and lat_right) or (lat_left and cjk_right):
+            window = text[max(0, s - 2):e + 2]
+            if not SEPARATOR_NEARBY_RE.search(window):
+                latin_side = right if lat_right else left
+                if not any(latin_side.startswith(u) for u in SPACE_KEEP_UNITS):
+                    if not (lat_left and PLACEHOLDER_TAIL_RE.search(text[max(0, s - 8):s])
+                            and CREDIT_TAIL_RE.match(text[e:])):
+                        drop = True
+        if drop:
+            i = e
+        else:
+            out.append(text[s:e])
+            i = e
+    return "".join(out)
 
 
 def extract_tokens(text: str) -> list[str]:
@@ -1399,6 +1482,32 @@ def cmd_apply(args) -> int:
     return 0
 
 
+def cmd_tight(args) -> int:
+    """按新体例去掉中文与英文/数字之间的多余空格（就地改写 target 文件）。"""
+    work = Path(args.work).resolve()
+    man = load_manifest(work)
+    changed_files = 0
+    changed_keys = 0
+    for f, _src_data, tgt_data, _t in _iter_target_files(work, man):
+        if tgt_data is None:
+            continue
+        touched = 0
+        for k, v in list(tgt_data.items()):
+            if not isinstance(v, str):
+                continue
+            nv = tighten(v)
+            if nv != v:
+                tgt_data[k] = nv
+                touched += 1
+        if touched:
+            (work / f["target_file"]).write_text(dump_style(tgt_data, f["style"]), encoding="utf-8")
+            print(f"  {f['target_file']}：收紧 {touched} 条")
+            changed_files += 1
+            changed_keys += touched
+    print(f"共收紧 {changed_keys} 条，涉及 {changed_files} 个文件")
+    return 0
+
+
 def cmd_fmt(args) -> int:
     work = Path(args.work).resolve()
     man = load_manifest(work)
@@ -1576,7 +1685,7 @@ def cmd_check(args) -> int:
                     {
                         "type": "cjk-space",
                         "key": k,
-                        "msg": "中文与英文/数字之间缺空格：" + "、".join(sorted(set(space_hits))[:3]),
+                        "msg": "中文与英文/数字之间多打了空格：" + "、".join(sorted(set(space_hits))[:3]),
                         "en": en,
                         "zh": zh,
                     }
@@ -2215,6 +2324,10 @@ def build_parser() -> argparse.ArgumentParser:
     sf = sub.add_parser("fmt", help="按源文件格式重排译文")
     sf.add_argument("work")
     sf.set_defaults(func=cmd_fmt)
+
+    st = sub.add_parser("tight", help="去掉中英/中数之间多余的空格（新体例）")
+    st.add_argument("work")
+    st.set_defaults(func=cmd_tight)
 
     su = sub.add_parser("audit", help="复查 reference/ 里的旧译文是否可信")
     su.add_argument("work")
